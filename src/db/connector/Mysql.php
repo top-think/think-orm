@@ -197,7 +197,7 @@ class Mysql extends PDOConnection
     protected function initUnbufferedMode(): void
     {
         if ($this->linkID) {
-            $this->linkID->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+            $this->linkID->setAttribute($this->getBufferedQueryAttr(), false);
         }
     }
 
@@ -209,8 +209,21 @@ class Mysql extends PDOConnection
     protected function restoreBufferedMode(): void
     {
         if ($this->linkID) {
-            $this->linkID->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, true);
+            $this->linkID->setAttribute($this->getBufferedQueryAttr(), true);
         }
+    }
+
+    /**
+     * 获取缓冲查询模式属性常量
+     * PHP8.5 起 PDO::MYSQL_ATTR_USE_BUFFERED_QUERY 已弃用，PHP8.4+ 改用 Pdo\Mysql::ATTR_USE_BUFFERED_QUERY
+     *
+     * @return int
+     */
+    protected function getBufferedQueryAttr(): int
+    {
+        return defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')
+            ? \Pdo\Mysql::ATTR_USE_BUFFERED_QUERY
+            : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
     }
 
     /**

@@ -612,7 +612,7 @@ trait Attribute
         } elseif (method_exists($this, $method)) {
             // 获取器
             $value = $this->$method($value, $data);
-        } elseif ($value instanceof Typeable || is_subclass_of($value, EnumTransform::class, false)) {
+        } elseif ($value instanceof Typeable || $value instanceof EnumTransform) {
             // 类型自动转换
             if ($value instanceof Json) {
                 // JSON数据转换

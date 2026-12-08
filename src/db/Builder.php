@@ -429,9 +429,9 @@ class Builder extends BaseBuilder
         } elseif ($value instanceof Raw) {
             $value = $this->parseRaw($query, $value);
         } else {
-            // 检查枚举类型
-            if (is_subclass_of($value, UnitEnum::class, false)) {
-                if (is_subclass_of($value, BackedEnum::class, false)) {
+            // 检查枚举类型（PHP8.6起 is_subclass_of 传入字符串且 $allow_string=false 会触发弃用，改用 instanceof 语义等价）
+            if ($value instanceof UnitEnum) {
+                if ($value instanceof BackedEnum) {
                     $value = array_column($value::cases(), 'value');
                 } else {
                     $value = array_column($value::cases(), 'name');

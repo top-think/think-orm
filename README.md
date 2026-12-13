@@ -26,7 +26,9 @@
 
 ## KingbaseES 快速上手
 
-使用 KingbaseES 时，请使用本仓库的 `feat/kingbase` 分支。该分支已包含金仓连接器，通过 PDO_KDB 连接 MySQL、Oracle 或 SQL Server 兼容实例，不需要额外安装适配包。
+已有 ThinkPHP 8 或其他原版 ThinkORM 4 项目时，按[独立 Composer 适配包使用说明](https://github.com/Leec0nAn/thinkorm4-kingbase-adapter#readme)安装 `kingbase/thinkorm4-kingbase`，保留项目现有的 ThinkORM 依赖。
+
+使用本仓库 `feat/kingbase` 分支时，金仓连接器已包含在源码中，无需再安装独立包。以下是分支版的配置和使用说明：
 
 - [KingbaseES 连接配置指南](docs/KingbaseES连接配置指南.md)：准备 PDO_KDB、配置连接与兼容模式、验证连接。
 - [KingbaseES 访问示例](docs/KingbaseES访问示例.md)：使用 ThinkORM 的查询构造器和 Model，执行增删改查、参数绑定及事务。

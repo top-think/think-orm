@@ -13,6 +13,7 @@ namespace think\db\builder;
 
 use think\db\BaseQuery as Query;
 use think\db\Connection;
+use think\db\exception\DbException;
 
 /**
  * KingbaseES Oracle 兼容模式 SQL 构造器。
@@ -23,11 +24,14 @@ class KingbaseOracle extends Oracle
      * 使用 VALUES 语法构造多行 INSERT。
      *
      * PDO_KDB 无法在父 Oracle Builder 的 UNION ALL SELECT 批量写法中稳定推断
-     * BLOB 等目标列的占位符类型，因此仅改写 SQL 结构；字段和值仍按原框架的
-     * 数组迭代顺序处理。
+     * BLOB 等目标列的占位符类型。以首行解析后的字段为准，后续行按字段名对齐。
      */
     public function insertAll(Query $query, array $dataSet): string
     {
+        if (!$dataSet) {
+            return '';
+        }
+
         $options = $query->getOptions();
         $bind = $query->getFieldsBindType();
 
@@ -38,23 +42,42 @@ class KingbaseOracle extends Oracle
         }
 
         $values = [];
-        $insertFields = null;
+        $firstRow = null;
+        $rowNumber = 0;
+        $originalBind = $query->getBind(false);
 
-        foreach ($dataSet as $data) {
-            $data = $this->parseData($query, $data, $allowFields, $bind);
+        try {
+            foreach ($dataSet as $data) {
+                ++$rowNumber;
+                $data = $this->parseData($query, $data, $allowFields, $bind);
 
-            if (null === $insertFields) {
-                $insertFields = array_keys($data);
+                if (null === $firstRow) {
+                    if (!$data) {
+                        throw new DbException('Kingbase Oracle batch insert row 1 has no writable fields');
+                    }
+                    $firstRow = $data;
+                }
+
+                if (count($data) !== count($firstRow) || array_diff_key($firstRow, $data)) {
+                    throw new DbException('Kingbase Oracle batch insert row ' . $rowNumber
+                        . ' must have the same writable fields as the first row');
+                }
+
+                $row = [];
+                foreach ($firstRow as $field => $unused) {
+                    $row[] = $data[$field];
+                }
+                $values[] = '( ' . implode(',', $row) . ' )';
             }
-            $values[] = '( ' . implode(',', array_values($data)) . ' )';
-        }
+        } catch (\Throwable $e) {
+            $query->getBind();
+            $query->bind($originalBind);
 
-        if (null === $insertFields) {
-            return '';
+            throw $e;
         }
 
         $fields = [];
-        foreach ($insertFields as $field) {
+        foreach (array_keys($firstRow) as $field) {
             $fields[] = $this->parseKey($query, $field);
         }
 

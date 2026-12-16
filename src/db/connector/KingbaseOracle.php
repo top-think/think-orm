@@ -39,16 +39,17 @@ class KingbaseOracle extends Oracle
      */
     public function getFields(string $tableName): array
     {
-        [$tableName] = explode(' ', $tableName);
-        [$schema, $tableName] = $this->parseOracleTable($tableName);
-        $schema = $schema ?? $this->getKingbaseSchema();
-        $schemaValue = $this->quoteString($schema);
-        $tableValue = $this->quoteString($tableName);
+        $target = $this->resolveKingbaseMetadataTable($tableName);
+        if (null === $target) {
+            return [];
+        }
+        [$schema, $tableName] = $target;
 
-        $sql = <<<SQL
+        $sql = <<<'SQL'
 SELECT
     c.column_name AS "field",
     c.data_type AS "type",
+    c.character_maximum_length,
     c.is_nullable AS "is_nullable",
     c.column_default AS "default",
     CASE WHEN pk.column_name IS NOT NULL THEN 1 ELSE 0 END AS "primary"
@@ -77,14 +78,14 @@ FROM
      AND c.table_name = pk.table_name
      AND c.column_name = pk.column_name
 WHERE
-    lower(c.table_schema) = lower({$schemaValue})
-    AND lower(c.table_name) = lower({$tableValue})
+    c.table_schema = :schema_name
+    AND c.table_name = :table_name
 ORDER BY
     c.ordinal_position
 SQL;
 
-        $pdo = $this->getPDOStatement($sql);
-        $result = $pdo->fetchAll(PDO::FETCH_ASSOC);
+        $bind = ['schema_name' => [$schema, PDO::PARAM_STR], 'table_name' => [$tableName, PDO::PARAM_STR]];
+        $result = $this->readKingbaseMetadata($sql, $bind, static fn (\PDOStatement $statement) => $statement->fetchAll(PDO::FETCH_ASSOC));
         $info = [];
 
         foreach ($result as $val) {
@@ -93,7 +94,7 @@ SQL;
 
             $info[$field] = [
                 'name' => $field,
-                'type' => $val['type'],
+                'type' => $this->completeKingbaseBitType($val['type'], $val['character_maximum_length'] ?? null),
                 'notnull' => 'NO' === strtoupper((string) $val['is_nullable']),
                 'default' => $val['default'],
                 'primary' => (bool) $val['primary'],

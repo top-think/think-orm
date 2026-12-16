@@ -18,6 +18,7 @@ use PDO;
  */
 trait KingbaseConnection
 {
+    use KingbaseMetadata;
     use KingbaseResult;
 
     /**
@@ -32,11 +33,21 @@ trait KingbaseConnection
      *
      * @param array $config 数据库连接配置
      *
+     * @throws \InvalidArgumentException 未配置主机或数据库名
+     *
      * @return string kdb: 协议 DSN
      */
     protected function parseDsn(array $config): string
     {
-        $dsn = 'kdb:host=' . $config['hostname'] . ';dbname=' . $config['database'];
+        $hostname = $config['hostname'] ?? '';
+        $database = $config['database'] ?? '';
+        foreach (['hostname' => $hostname, 'database' => $database] as $name => $value) {
+            if (!is_scalar($value) || '' === trim((string) $value)) {
+                throw new \InvalidArgumentException('KDB ' . $name . ' is required when building a DSN');
+            }
+        }
+
+        $dsn = 'kdb:host=' . $hostname . ';dbname=' . $database;
 
         if (!empty($config['hostport'])) {
             $dsn .= ';port=' . $config['hostport'];
@@ -67,7 +78,7 @@ trait KingbaseConnection
      *
      * @throws \PDOException             物理连接失败
      * @throws \UnexpectedValueException 驱动或兼容模式不符合预期
-     * @throws \InvalidArgumentException 当前会话的 Schema 标识符不合法
+     * @throws \InvalidArgumentException 自动拼装 DSN 缺少配置，或 Schema 标识符不合法
      *
      * @return PDO 已完成 KingbaseES 会话初始化的 PDO 对象
      */
@@ -80,7 +91,24 @@ trait KingbaseConnection
             $this->initializeKingbaseSession($pdo);
 
             return $pdo;
-        } catch (\PDOException $e) {
+        } catch (\Throwable $e) {
+            if (isset($pdo)) {
+                // 父连接器先缓存 PDO，适配层随后验证会话。
+                if (($this->links[$linkNum] ?? null) === $pdo) {
+                    unset($this->links[$linkNum]);
+                }
+                foreach (['linkID', 'linkRead', 'linkWrite'] as $link) {
+                    if ($this->{$link} === $pdo) {
+                        $this->{$link} = null;
+                    }
+                }
+                unset($this->kingbaseInitializedLinks[spl_object_hash($pdo)]);
+            }
+
+            if (!$e instanceof \PDOException) {
+                throw $e;
+            }
+
             $message = $this->formatKingbaseConnectionFailure($mergedConfig, $e);
             throw \think\db\connector\KingbaseConnectionDiagnostics::exception(
                 $message,
@@ -98,6 +126,9 @@ trait KingbaseConnection
     public function close()
     {
         $this->kingbaseInitializedLinks = [];
+        $this->kingbaseMetadataLookups = [];
+        $this->kingbaseInsertIdentity = null;
+        $this->info = [];
 
         return parent::close();
     }
@@ -139,6 +170,20 @@ trait KingbaseConnection
     abstract protected function getExpectedKingbaseMode(): string;
 
     /**
+     * 补全目录中省略长度的多位 BIT 类型，其他列仍返回原类型。
+     */
+    protected function completeKingbaseBitType(string $type, mixed $length): string
+    {
+        if ((!is_int($length) && (!is_string($length) || 1 !== preg_match('/^[0-9]+$/D', $length)))
+            || (int) $length <= 1
+            || 1 !== preg_match('/^(?:pg_catalog\.)?(?:bit(?:\s+varying)?|varbit)$/iD', trim($type))) {
+            return $type;
+        }
+
+        return trim($type) . '(' . (int) $length . ')';
+    }
+
+    /**
      * 将 KingbaseES 特殊字段映射为正确的 PDO 参数绑定类型。
      *
      * 数组、范围、INTERVAL 和几何类型使用文本形式传输，避免其类型名中的 int
@@ -169,7 +214,7 @@ trait KingbaseConnection
             return 'bigint';
         }
 
-        if (1 === preg_match('/^bit(?:\s+varying)?\s*\((\d+)\)/i', trim($type), $match)
+        if (1 === preg_match('/^(?:pg_catalog\.)?(?:bit(?:\s+varying)?|varbit)\s*\((\d+)\)/i', $normalizedType, $match)
             && (int) $match[1] > 1) {
             return 'kingbase_bit_string';
         }

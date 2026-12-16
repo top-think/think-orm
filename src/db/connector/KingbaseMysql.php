@@ -71,8 +71,9 @@ SQL;
      *
      * withCount 等流程会把 fetchSql 生成的子查询嵌入实际 SQL。原 Mysql 的
      * addslashes 转义依赖普通字符串的反斜杠规则，此处显式使用 E 字符串，
-     * 使转义不受 standard_conforming_strings 开关影响。保留原框架的类型
-     * 处理及占位符替换规则，不建立连接，避免改变离线生成和 SQL 日志流程。
+     * 使转义不受 standard_conforming_strings 开关影响。二进制字符串使用
+     * 十六进制表示；LOB 流等无法离线渲染的值保留占位符，不读取或移动流。
+     * 此方法不建立连接，也不改变实际的参数绑定。
      *
      * @param string $sql  带参数绑定的 SQL 语句
      * @param array  $bind 参数绑定列表
@@ -81,23 +82,40 @@ SQL;
      */
     public function getRealSql(string $sql, array $bind = []): string
     {
+        $offset = 0;
         foreach ($bind as $key => $val) {
-            $value = strval(is_array($val) ? $val[0] : $val);
+            $value = is_array($val) ? $val[0] : $val;
             $type = is_array($val) ? $val[1] : self::PARAM_STR;
 
-            if (self::PARAM_FLOAT == $type || self::PARAM_STR == $type) {
-                $value = "E'" . addslashes($value) . "'";
-            } elseif (self::PARAM_INT == $type && '' === $value) {
-                $value = '0';
+            if (PDO::PARAM_LOB == $type) {
+                $value = match (true) {
+                    null === $value => 'NULL',
+                    is_string($value) => "X'" . bin2hex($value) . "'",
+                    default => null,
+                };
+            } else {
+                $value = strval($value);
+                if (self::PARAM_FLOAT == $type || self::PARAM_STR == $type) {
+                    $value = "E'" . addslashes($value) . "'";
+                } elseif (self::PARAM_INT == $type && '' === $value) {
+                    $value = '0';
+                }
             }
 
-            $sql = is_numeric($key) ?
-                substr_replace($sql, $value, strpos($sql, '?'), 1) :
-                str_replace(
+            if (is_numeric($key)) {
+                $position = strpos($sql, '?', $offset);
+                if (false !== $position) {
+                    $literal = $value ?? '?';
+                    $sql = substr_replace($sql, $literal, $position, 1);
+                    $offset = $position + strlen($literal);
+                }
+            } elseif (null !== $value) {
+                $sql = str_replace(
                     [':' . $key . ' ', ':' . $key . ',', ':' . $key . ')'],
                     [$value . ' ', $value . ',', $value . ')'],
                     $sql . ' '
                 );
+            }
         }
 
         return rtrim($sql);
@@ -128,21 +146,13 @@ SQL;
      */
     public function getFields(string $tableName): array
     {
-        [$tableName] = explode(' ', $tableName);
-        $tableName = trim($tableName, '`"');
-
-        if (str_contains($tableName, '.')) {
-            [$schema, $tableName] = explode('.', $tableName, 2);
-            $schema = trim($schema, '`"');
-            $tableName = trim($tableName, '`"');
-        } else {
-            $schema = $this->getKingbaseSchema();
+        $target = $this->resolveKingbaseMetadataTable($tableName);
+        if (null === $target) {
+            return [];
         }
+        [$schema, $tableName] = $target;
 
-        $schemaValue = $this->quoteString($schema);
-        $tableValue = $this->quoteString($tableName);
-
-        $sql = <<<SQL
+        $sql = <<<'SQL'
 SELECT
     c.column_name AS "field",
     c.data_type AS "type",
@@ -184,14 +194,14 @@ FROM
       ON d.objoid = cls.oid
      AND d.objsubid = a.attnum
 WHERE
-    c.table_schema = {$schemaValue}
-    AND c.table_name = {$tableValue}
+    c.table_schema = :schema_name
+    AND c.table_name = :table_name
 ORDER BY
     c.ordinal_position
 SQL;
 
-        $pdo = $this->getPDOStatement($sql);
-        $result = $pdo->fetchAll(PDO::FETCH_ASSOC);
+        $bind = ['schema_name' => [$schema, PDO::PARAM_STR], 'table_name' => [$tableName, PDO::PARAM_STR]];
+        $result = $this->readKingbaseMetadata($sql, $bind, static fn (\PDOStatement $statement) => $statement->fetchAll(PDO::FETCH_ASSOC));
         $info = [];
 
         foreach ($result as $val) {

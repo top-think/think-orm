@@ -41,6 +41,9 @@ class KingbaseOracle extends Oracle
             $allowFields = $options['field'];
         }
 
+        // Issue #6：[防御性增强] Oracle 模式下 insertAll() 用首行定列名却按各行键序拼接 VALUES，
+        // 行间键序不同时会静默错列写入。
+        // 按首行字段顺序取值，字段不一致时拒绝写入。
         $values = [];
         $firstRow = null;
         $rowNumber = 0;

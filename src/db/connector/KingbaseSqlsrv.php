@@ -37,6 +37,9 @@ class KingbaseSqlsrv extends Sqlsrv
 
         [$schema, $table] = $target;
         $bind = ['schema_name' => [$schema, PDO::PARAM_STR], 'table_name' => [$table, PDO::PARAM_STR]];
+        // Issue #1：SQL Server 模式下 getFields() 存在 notnull/autoinc 恒为 false、
+        // 主键未过滤 PRIMARY KEY 且仅取首行。
+        // 按目录识别非空、自增和全部真实主键列。
         $sql = <<<'SQL'
 SELECT c.column_name, c.data_type, c.character_maximum_length, c.column_default, c.is_nullable,
        CASE WHEN EXISTS (

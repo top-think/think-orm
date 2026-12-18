@@ -39,6 +39,9 @@ trait KingbaseConnection
      */
     protected function parseDsn(array $config): string
     {
+        // Issue #5：KingbaseConnection 连接初始化校验失败时未清理 $this->links[$linkNum]，
+        // 且 parseDsn() 缺少必填参数校验。
+        // 拼接 DSN 前校验 hostname 和 database，连接初始化失败时清理对应 PDO 缓存。
         $hostname = $config['hostname'] ?? '';
         $database = $config['database'] ?? '';
         foreach (['hostname' => $hostname, 'database' => $database] as $name => $value) {
@@ -93,7 +96,7 @@ trait KingbaseConnection
             return $pdo;
         } catch (\Throwable $e) {
             if (isset($pdo)) {
-                // 父连接器先缓存 PDO，适配层随后验证会话。
+                // Issue #5：初始化校验失败时清理连接缓存，避免重试时复用无效 PDO。
                 if (($this->links[$linkNum] ?? null) === $pdo) {
                     unset($this->links[$linkNum]);
                 }
@@ -174,6 +177,9 @@ trait KingbaseConnection
      */
     protected function completeKingbaseBitType(string $type, mixed $length): string
     {
+        // Issue #3：SQL Server 与 Oracle 模式 getFields() 返回的 data_type 不带长度，
+        // 导致 bit(n) 字符串绑定规则失效。
+        // 补全多位 BIT 的长度以保持字符串绑定。
         if ((!is_int($length) && (!is_string($length) || 1 !== preg_match('/^[0-9]+$/D', $length)))
             || (int) $length <= 1
             || 1 !== preg_match('/^(?:pg_catalog\.)?(?:bit(?:\s+varying)?|varbit)$/iD', trim($type))) {
